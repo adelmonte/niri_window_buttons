@@ -1,9 +1,11 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    rc::Rc,
     sync::LazyLock,
 };
 
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use settings::{Settings, ButtonAlignment};
 use tracing_subscriber::{EnvFilter, fmt::format::FmtSpan};
 use waybar_cffi::{
@@ -154,13 +156,25 @@ async fn initialize_module(info: &waybar_cffi::InitInfo, state: SharedState) -> 
     root.add(&main_container);
    
     let hadj = scrolled.hadjustment();
+    let destroyed = Rc::new(Cell::new(false));
+    let (shutdown_tx, shutdown_rx) = async_channel::bounded::<()>(1);
+
+    let destroyed_on_destroy = destroyed.clone();
+    scrolled.connect_destroy(move |_| {
+        destroyed_on_destroy.set(true);
+        shutdown_tx.close();
+    });
     
     let update_arrows = {
         let hadj = hadj.clone();
         let left_arrow = left_arrow.clone();
         let right_arrow = right_arrow.clone();
+        let destroyed = destroyed.clone();
         
         move || {
+            if destroyed.get() {
+                return;
+            }
             let value = hadj.value();
             let upper = hadj.upper();
             let page_size = hadj.page_size();
@@ -217,7 +231,18 @@ async fn initialize_module(info: &waybar_cffi::InitInfo, state: SharedState) -> 
     let context = MainContext::default();
     let main_container_clone = main_container.clone();
     context.spawn_local(async move {
-        ModuleInstance::create(state, button_container, drag_overlay, scrolled, main_container_clone, alignment_spacer).run_event_loop().await
+        ModuleInstance::create(
+            state,
+            button_container,
+            drag_overlay,
+            scrolled,
+            main_container_clone,
+            alignment_spacer,
+            destroyed,
+            shutdown_rx,
+        )
+        .run_event_loop()
+        .await
     });
 
     Ok(())
@@ -290,10 +315,21 @@ struct ModuleInstance {
     window_app_ids: HashMap<u64, String>,
     audio_window_state: HashSet<u64>,
     output_widths: HashMap<String, i32>,
+    destroyed: Rc<Cell<bool>>,
+    shutdown_rx: async_channel::Receiver<()>,
 }
 
 impl ModuleInstance {
-    fn create(state: SharedState, container: gtk::Box, drag_overlay: Overlay, scrolled_window: ScrolledWindow, main_container: gtk::Box, alignment_spacer: gtk::Box) -> Self {
+    fn create(
+        state: SharedState,
+        container: gtk::Box,
+        drag_overlay: Overlay,
+        scrolled_window: ScrolledWindow,
+        main_container: gtk::Box,
+        alignment_spacer: gtk::Box,
+        destroyed: Rc<Cell<bool>>,
+        shutdown_rx: async_channel::Receiver<()>,
+    ) -> Self {
         Self {
             buttons: BTreeMap::new(),
             container,
@@ -313,15 +349,30 @@ impl ModuleInstance {
             window_app_ids: HashMap::new(),
             audio_window_state: HashSet::new(),
             output_widths: HashMap::new(),
+            destroyed,
+            shutdown_rx,
         }
     }
 
     async fn run_event_loop(&mut self) {
         self.display_filter = self.determine_display_filter().await;
+        if self.destroyed.get() {
+            return;
+        }
 
         let mut event_stream = Box::pin(self.state.create_event_stream());
+        let shutdown_rx = self.shutdown_rx.clone();
+        let shutdown = shutdown_rx.recv().fuse();
+        futures::pin_mut!(shutdown);
 
-        while let Some(event) = event_stream.next().await {
+        loop {
+            if self.destroyed.get() {
+                break;
+            }
+            let event = match futures::future::select(event_stream.next(), &mut shutdown).await {
+                futures::future::Either::Left((Some(event), _)) => event,
+                futures::future::Either::Left((None, _)) | futures::future::Either::Right(_) => break,
+            };
             match event {
                 EventMessage::Notification(notif) => self.handle_notification(notif).await,
                 EventMessage::AudioUpdate(state) => self.handle_audio_update(state),
@@ -602,7 +653,11 @@ impl ModuleInstance {
             if window.is_focused {
                 let button_widget = button.get_widget().clone();
                 let scrolled = self.scrolled_window.clone();
+                let destroyed = self.destroyed.clone();
                 gtk::glib::idle_add_local_once(move || {
+                    if destroyed.get() {
+                        return;
+                    }
                     let allocation = button_widget.allocation();
                     let hadj = scrolled.hadjustment();
                     let button_x = allocation.x() as f64;
@@ -646,6 +701,9 @@ impl ModuleInstance {
                 final_width * button_count
             };
 
+            if self.destroyed.get() {
+                return;
+            }
             let page_size = self.scrolled_window.hadjustment().page_size() as i32;
             let total_limit = self.state.settings().max_taskbar_width_for_output(self.current_output.as_deref());
             let available_width = if page_size > 0 { page_size } else { total_limit };
@@ -666,7 +724,11 @@ impl ModuleInstance {
 
         if new_button_added {
             let scrolled = self.scrolled_window.clone();
+            let destroyed = self.destroyed.clone();
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                if destroyed.get() {
+                    return;
+                }
                 let hadj = scrolled.hadjustment();
                 hadj.set_value(hadj.upper() - hadj.page_size());
             });
