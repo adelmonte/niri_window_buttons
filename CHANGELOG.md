@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-08
+
+### Fixed
+- The journal no longer fills with `gtk_range_get_adjustment` / `g_object_ref_sink` assertion failures after Waybar tears down a bar (e.g. on reload or output changes): the module's event loop now stops when its widgets are destroyed, and pending scroll callbacks skip the destroyed widget (#19)
+- Event forwarders and niri stream threads for a torn-down bar now shut down instead of running on and logging an error for every event
+- A notification no longer marks every window of the same app as urgent (e.g. all kitty windows) when the sending window is focused or on another workspace: the window the notification's PID resolves to is now matched, also with `only_current_workspace` enabled
+
 ## [0.4.8] - 2026-11-12
 
 ### Fixed
