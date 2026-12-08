@@ -98,8 +98,9 @@ impl SharedState {
         let (win_tx, win_rx) = async_channel::unbounded::<WindowSnapshot>();
         glib::spawn_future_local(async move {
             while let Ok(snapshot) = win_rx.recv().await {
-                if let Err(e) = window_tx.try_send(EventMessage::WindowUpdate(snapshot)) {
-                    tracing::error!(%e, "failed to forward window update");
+                if window_tx.try_send(EventMessage::WindowUpdate(snapshot)).is_err() {
+                    tracing::debug!("event receiver closed, stopping window forwarder");
+                    break;
                 }
             }
         });
@@ -111,8 +112,9 @@ impl SharedState {
         glib::spawn_future_local(async move {
             while let Ok(workspaces) = ws_rx.recv().await {
                 workspace_state.update_workspaces(workspaces);
-                if let Err(e) = workspace_tx.try_send(EventMessage::Workspaces) {
-                    tracing::error!(%e, "failed to forward workspace change");
+                if workspace_tx.try_send(EventMessage::Workspaces).is_err() {
+                    tracing::debug!("event receiver closed, stopping workspace forwarder");
+                    break;
                 }
             }
         });
@@ -133,8 +135,9 @@ pub enum EventMessage {
 async fn forward_audio_updates(tx: Sender<EventMessage>) {
     let mut stream = Box::pin(audio::create_stream());
     while let Some(state) = stream.next().await {
-        if let Err(e) = tx.send(EventMessage::AudioUpdate(state)).await {
-            tracing::error!(%e, "failed to forward audio update");
+        if tx.send(EventMessage::AudioUpdate(state)).await.is_err() {
+            tracing::debug!("event receiver closed, stopping audio forwarder");
+            break;
         }
     }
 }
@@ -142,8 +145,9 @@ async fn forward_audio_updates(tx: Sender<EventMessage>) {
 async fn forward_notifications(tx: Sender<EventMessage>) {
     let mut notification_stream = Box::pin(notifications::create_stream());
     while let Some(notification) = notification_stream.next().await {
-        if let Err(e) = tx.send(EventMessage::Notification(Box::new(notification))).await {
-            tracing::error!(%e, "failed to forward notification");
+        if tx.send(EventMessage::Notification(Box::new(notification))).await.is_err() {
+            tracing::debug!("event receiver closed, stopping notification forwarder");
+            break;
         }
     }
 }
