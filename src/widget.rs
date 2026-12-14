@@ -99,6 +99,7 @@ pub struct WindowButton {
     selection: SelectionState,
     tooltip_timeout: Rc<RefCell<Option<gtk::glib::SourceId>>>,
     skip_clicked: Rc<RefCell<bool>>,
+    press_had_modifier: Rc<Cell<bool>>,
     overlay: gtk::Overlay,
     notification_urgent: Rc<Cell<bool>>,
     compositor_urgent: Rc<Cell<bool>>,
@@ -250,6 +251,7 @@ impl WindowButton {
             selection,
             tooltip_timeout: Rc::new(RefCell::new(None)),
             skip_clicked: Rc::new(RefCell::new(false)),
+            press_had_modifier: Rc::new(Cell::new(false)),
             overlay,
             notification_urgent: Rc::new(Cell::new(false)),
             compositor_urgent: Rc::new(Cell::new(false)),
@@ -446,12 +448,14 @@ impl WindowButton {
         let app_id_press = self.app_id.clone();
         let title_press = title.clone();
         let selection_press = self.selection.clone();
+        let press_had_modifier = self.press_had_modifier.clone();
         let menu_self = self.clone();
 
         self.gtk_button.connect_button_press_event(move |_btn, event| {
             if event.button() == 1 {
                 *skip_clicked_press.borrow_mut() = false;
                 let modifier_held = Self::check_modifier_static(state_press.settings().multi_select_modifier());
+                press_had_modifier.set(modifier_held);
                 if modifier_held {
                     *skip_clicked_press.borrow_mut() = true;
                     let mut sel = selection_press.borrow_mut();
@@ -658,30 +662,7 @@ impl WindowButton {
     }
 
     fn check_modifier_static(modifier: ModifierKey) -> bool {
-        use evdev::Key;
-
-        let keys_to_check: &[Key] = match modifier {
-            ModifierKey::Ctrl => &[Key::KEY_LEFTCTRL, Key::KEY_RIGHTCTRL],
-            ModifierKey::Shift => &[Key::KEY_LEFTSHIFT, Key::KEY_RIGHTSHIFT],
-            ModifierKey::Alt => &[Key::KEY_LEFTALT, Key::KEY_RIGHTALT],
-            ModifierKey::Super => &[Key::KEY_LEFTMETA, Key::KEY_RIGHTMETA],
-        };
-
-        evdev::enumerate()
-            .filter_map(|(_, device)| {
-                if device.supported_keys().map_or(false, |keys| keys.contains(Key::KEY_LEFTCTRL)) {
-                    Some(device)
-                } else {
-                    None
-                }
-            })
-            .any(|device| {
-                if let Ok(key_state) = device.get_key_state() {
-                    keys_to_check.iter().any(|&key| key_state.contains(key))
-                } else {
-                    false
-                }
-            })
+        crate::modifiers::is_modifier_pressed(modifier)
     }
 
     fn display_multi_select_menu(&self) {
@@ -780,11 +761,9 @@ impl WindowButton {
         let drag_start_press = drag_start.clone();
         let drag_group_press = drag_group.clone();
         let selection_press = self.selection.clone();
-        let state_press = self.state.clone();
+        let press_had_modifier_drag = self.press_had_modifier.clone();
         self.gtk_button.connect_button_press_event(move |btn, event| {
-            if event.button() == 1
-                && !Self::check_modifier_static(state_press.settings().multi_select_modifier())
-            {
+            if event.button() == 1 && !press_had_modifier_drag.get() {
                 if let Some(parent) = btn.parent() {
                     if let Ok(container) = parent.downcast::<gtk::Box>() {
                         let (ex, _) = event.position();
