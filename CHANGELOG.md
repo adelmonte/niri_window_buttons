@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-19
+
+### Fixed
+- Clicking a window button no longer stalls for a few hundred milliseconds before niri focuses the window (and again before Waybar redraws): the modifier-key check now keeps keyboard input devices open instead of opening and closing every `/dev/input/event*` node on each click, and is done once per click instead of twice (#20)
+
 ## [0.4.9] - 2026-12-08
 
 ### Fixed
