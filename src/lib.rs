@@ -19,6 +19,7 @@ mod compositor;
 mod errors;
 mod global;
 mod icons;
+mod modifiers;
 mod notifications;
 mod screen;
 mod settings;
