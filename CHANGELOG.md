@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.11] - 2026-12-30
+
+### Changed
+- Updated niri-ipc to 26.12.0 for niri 26.12
+
+### Fixed
+- Scrolling the niri view no longer makes the taskbar jump back to the focused button on niri 26.12, which now also sends layout events when only the on-screen positions of windows change
+
 ## [0.4.10] - 2026-12-19
 
 ### Fixed
