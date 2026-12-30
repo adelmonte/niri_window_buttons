@@ -134,37 +134,37 @@ impl CompositorClient {
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn focus_workspace_previous(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::FocusWorkspacePrevious {})
+        self.focused_action(window_id, Action::FocusWorkspacePrevious { skip_animation: false })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn move_column_left(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::MoveColumnLeft {})
+        self.focused_action(window_id, Action::MoveColumnLeft { focus: true })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn move_column_right(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::MoveColumnRight {})
+        self.focused_action(window_id, Action::MoveColumnRight { focus: true })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn move_column_to_first(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::MoveColumnToFirst {})
+        self.focused_action(window_id, Action::MoveColumnToFirst { focus: true })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn move_column_to_last(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::MoveColumnToLast {})
+        self.focused_action(window_id, Action::MoveColumnToLast { focus: true })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn move_window_down(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::MoveWindowDown {})
+        self.focused_action(window_id, Action::MoveWindowDown { focus: true })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
     pub fn move_window_up(&self, window_id: u64) -> Result<(), ModuleError> {
-        self.focused_action(window_id, Action::MoveWindowUp {})
+        self.focused_action(window_id, Action::MoveWindowUp { focus: true })
     }
 
     #[tracing::instrument(level = "TRACE", err)]
@@ -303,7 +303,7 @@ impl CompositorClient {
         }
 
         let target_index = target_index.max(1);
-        send_action(Action::MoveColumnToIndex { index: target_index })?;
+        send_action(Action::MoveColumnToIndex { index: target_index, focus: true })?;
         Ok(())
     }
 }
@@ -610,12 +610,20 @@ impl WindowTracker {
             }
             Event::WindowLayoutsChanged { changes } => {
                 if let Some(Ready { windows, .. }) = &mut self.state {
+                    let mut relevant = false;
                     for (win_id, layout) in changes {
                         if let Some(window) = windows.get_mut(&win_id) {
+                            relevant |= window.layout.pos_in_scrolling_layout != layout.pos_in_scrolling_layout
+                                || window.layout.tile_size != layout.tile_size;
                             window.layout = layout;
                         } else {
                             tracing::warn!(win_id, ?layout, "layout update for unknown window");
                         }
+                    }
+                    // Since 26.12, niri also reports on-screen positions of visible tiled windows,
+                    // so scrolling the view changes layouts in ways the taskbar doesn't show.
+                    if !relevant {
+                        return None;
                     }
                 }
             }
@@ -905,5 +913,55 @@ mod tests {
             matches!(result, Err(ModuleError::SnapshotChannelClosed)),
             "{result:?}"
         );
+    }
+
+    fn window(pos: (usize, usize), tile_size: (f64, f64), view_x: f64) -> niri_ipc::Window {
+        niri_ipc::Window {
+            id: 1,
+            title: None,
+            app_id: None,
+            pid: None,
+            workspace_id: Some(1),
+            is_focused: true,
+            is_floating: false,
+            is_urgent: false,
+            layout: niri_ipc::WindowLayout {
+                pos_in_scrolling_layout: Some(pos),
+                tile_size,
+                window_size: (100, 100),
+                tile_pos_in_workspace_view: Some((view_x, 0.)),
+                window_offset_in_tile: (0., 0.),
+            },
+            focus_timestamp: None,
+        }
+    }
+
+    // niri 26.12 sends a layout change for each visible tiled window when the view scrolls.
+    // Only a new column, tile index or tile size may reach the taskbar as a snapshot.
+    #[test]
+    fn position_only_layout_change_yields_no_snapshot() {
+        let mut tracker = WindowTracker::new();
+        tracker.process_event(Event::WorkspacesChanged {
+            workspaces: vec![Workspace {
+                id: 1,
+                idx: 1,
+                name: None,
+                output: None,
+                is_urgent: false,
+                is_active: true,
+                is_focused: true,
+                active_window_id: Some(1),
+            }],
+        }, false);
+        tracker.process_event(Event::WindowsChanged { windows: vec![window((1, 1), (100., 100.), 0.)] }, false);
+
+        let mut change = |pos, tile_size, view_x| {
+            let changes = vec![(1, window(pos, tile_size, view_x).layout)];
+            tracker.process_event(Event::WindowLayoutsChanged { changes }, false).is_some()
+        };
+
+        assert!(!change((1, 1), (100., 100.), 50.));
+        assert!(change((2, 1), (100., 100.), 50.));
+        assert!(change((2, 1), (200., 100.), 50.));
     }
 }

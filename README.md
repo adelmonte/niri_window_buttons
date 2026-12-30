@@ -674,11 +674,6 @@ Waybar does not give CFFI modules a `#cffi.<name>` ID, so selectors such as `#cf
 The following are constrained by what the niri compositor and its IPC currently expose:
 
 - **Maximized-to-edges state** cannot be visually indicated — niri IPC doesn't expose this state.
-- **Window previews** are not feasible — they would need per-window pixel capture, but niri 26.04
-  does not expose the `ext-image-copy-capture` protocol (tracked upstream in
-  [niri#1558](https://github.com/niri-wm/niri/issues/1558)), and the available `wlr-screencopy` only
-  captures whole outputs. Off-screen windows — exactly the ones a preview is most useful for — aren't
-  in any output's framebuffer, so they can't be captured at all. Revisit once niri#1558 lands.
 - **Minimize/scratchpad support** is not possible — niri has no native minimize state and no hidden
   workspaces, so there is nothing to hide a window into. Community workarounds shuffle windows to a
   bottom "scratch" workspace, which is fragile and stays visible in the overview. Tracking upstream
@@ -687,3 +682,4 @@ The following are constrained by what the niri compositor and its IPC currently 
 ## Wishlist / Future Ideas
 
 - Double stacked bar
+- Window previews: niri 26.12 added per-window capture through `ext-image-copy-capture`
